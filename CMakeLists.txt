@@ -24,3 +24,6 @@ target_link_libraries(detect drivers ${OpenCV_LIBS})
 # execute files
 add_executable(app src/main.cpp)
 target_link_libraries(app detect)
+
+add_executable(test_image_app src/test_image.cpp)
+target_link_libraries(test_image_app ${OpenCV_LIBS})
