@@ -1,0 +1,5 @@
+/home/nano/cpp_repellent/build/CMakeFiles/rebuild_cache.dir
+/home/nano/cpp_repellent/build/CMakeFiles/edit_cache.dir
+/home/nano/cpp_repellent/build/CMakeFiles/app.dir
+/home/nano/cpp_repellent/build/CMakeFiles/drivers.dir
+/home/nano/cpp_repellent/build/CMakeFiles/detect.dir

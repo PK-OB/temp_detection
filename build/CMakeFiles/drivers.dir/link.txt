@@ -1,0 +1,2 @@
+/usr/bin/ar qc libdrivers.a  CMakeFiles/drivers.dir/src/drivers/camera.cpp.o
+/usr/bin/ranlib libdrivers.a
