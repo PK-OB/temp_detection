@@ -4,18 +4,35 @@
 #include <thread>
 #include <numeric>
 #include <opencv2/dnn.hpp>
-#include <sstream>   // [추가됨] 라벨 포매팅용
-#include <iomanip>   // [추가됨] std::setprecision용
-#include <algorithm> // [추가됨] std::max_element용
+#include <sstream>
+#include <iomanip>
+#include <algorithm>
+#include <map>         // [추가됨]
+#include <ctime>       // [추가됨]
+#include "json.hpp"    // [추가됨] nlohmann/json (경로는 실제 위치에 맞게 수정)
+
+// nlohmann/json 사용 명시
+using json = nlohmann::json;
 
 namespace detect {
 
-// ... (setPreferableBackendSafe, letterbox, parseYolo 함수는 변경 없음) ...
+// [신규] 현재 시간을 "YYYY-MM-DD HH:MM:SS" 형식으로 반환하는 헬퍼 함수
+static std::string get_current_timestamp() {
+    auto now = std::chrono::system_clock::now();
+    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    
+    std::stringstream ss;
+    // std::localtime은 스레드 안전하지 않을 수 있으나, C++11 표준에서는 괜찮습니다.
+    // 완벽한 스레드 안전성을 위해서는 C++20의 std::format이나 POSIX의 localtime_r을 사용해야 합니다.
+    ss << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S");
+    return ss.str();
+}
+
 // 전역 상태: 헤더 수정 없이 사용
 static cv::dnn::Net g_net;
 static bool g_net_loaded = false;
 static int  g_input_size = 640;
-static int  g_num_classes = 25;
+static int  g_num_classes = 25; // (이 변수는 현재 사용되지 않음)
 
 // DNN 백엔드
 static void setPreferableBackendSafe(cv::dnn::Net& net) {
@@ -153,7 +170,7 @@ Detector::~Detector() {
 	stop(); 
 }
 
-// ... (init, stop, capture_camera_frames 함수는 변경 없음) ...
+
 bool Detector::init() {
     // 모델 로드
     if (!g_net_loaded) {
@@ -203,9 +220,8 @@ void Detector::capture_camera_frames() {
     }
 }
 
-
 /**
- * @brief [수정됨] infer_once: NMS 및 거리 계산 로직 추가
+ * @brief [수정됨] infer_once: 모든 클래스 개수 집계
  */
 DetectResult Detector::infer_once(const cv::Mat& frame_bgr) {
     DetectResult r;
@@ -244,27 +260,22 @@ DetectResult Detector::infer_once(const cv::Mat& frame_bgr) {
         clsids.push_back(d.cls); 
     }
 
-    // --- [추가됨] NMS 적용 (버그 수정) ---
+    // NMS 적용
     std::vector<int> keep;
     cv::dnn::NMSBoxes(boxes, scores, cfg_.conf_threshold, cfg_.nms_threshold, keep);
 
-    // --- [추가됨] Python 로직 이식: 타겟 필터링 및 거리 계산 ---
-    for (int idx : keep) { // NMS를 통과한 인덱스만 순회
+    // --- [수정됨] Python 로직 이식: 클래스별 개수 집계 ---
+    for (int idx : keep) {
+        Object obj;
+        obj.box = boxes[idx];
+        obj.class_id = clsids[idx];
+        obj.score = scores[idx];
+
+        // 1. 화면에 그릴 객체 목록에 추가
+        r.detections.push_back(obj); 
         
-        // 1. Python의 'bird' 클래스 필터링 로직
-        if (cfg_.target_class_id == -1 || clsids[idx] == cfg_.target_class_id) {
-            
-            Object obj;
-            obj.box = boxes[idx];
-            obj.class_id = clsids[idx];
-            obj.score = scores[idx];
-
-            // 2. Python의 거리 계산 로직
-            int pixel_width = std::max(1, obj.box.width); // 0으로 나누기 방지
-            obj.distance_m = (cfg_.object_width_m * cfg_.focal_length_px) / (float)pixel_width;
-
-            r.objects.push_back(obj); // 결과 리스트에 추가
-        }
+        // 2. 클래스 ID별 개수 집계 (Python의 species_count 딕셔너리)
+        r.species_count[obj.class_id]++;
     }
     
     const auto t1 = std::chrono::high_resolution_clock::now();
@@ -278,7 +289,7 @@ DetectResult Detector::detect_camera(const cv::Mat& frame_bgr) {
 }
 
 /**
- * @brief [수정됨] run_loop: 감지 결과(거리 포함) 그리기
+ * @brief [수정됨] run_loop: JSON 데이터 생성 및 출력
  */
 void Detector::run_loop() {
     while (running_.load(std::memory_order_acquire)) {
@@ -293,37 +304,60 @@ void Detector::run_loop() {
 
         auto res = detect_camera(frame);
 
-        // --- [수정됨] 감지 결과를 프레임에 그리기 (Python 로직) ---
-        for (const auto& obj : res.objects) {
-            // 1. Bounding box 그리기
-            cv::rectangle(frame, obj.box, cv::Scalar(255, 0, 0), 2); // 파란색 bbox
+        // --- [신규] 감지된 객체가 있을 경우 JSON 생성 ---
+        if (res.object_detected()) {
+            json j; // JSON 객체 생성
 
-            // 2. 라벨 텍스트 포매팅 (예: "cls_14 | 1.23 m")
-            std::ostringstream ss;
-            ss << "cls_" << obj.class_id << " | " << std::fixed << std::setprecision(2) << obj.distance_m << " m";
-            std::string label = ss.str();
+            // 1. 고정값 채우기
+            j["detection_time"] = get_current_timestamp();
+            j["detection_type"] = "Camera";
+            j["latitude"] = "37.500000";
+            j["longitude"] = "126.900000";
+            j["re_detection_minutes"] = 0;
+            j["repellent_device_serial_id"] = "1";
+            j["repellent_sound_id"] = "1"; // 예제처럼 1로 고정
 
-            // 3. 텍스트 그리기
-            cv::Point text_org(obj.box.x, std::max(0, obj.box.y - 8));
-            cv::putText(frame, label, text_org,
-                        cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 0), 2); // 초록색 텍스트
-        }
-        
-        // 콘솔 출력 (optional)
-	if (res.object_detected()) {
-            const Object* top = res.top_object();
-            if (top) {
-                std::cout << "[Detector] Top: cls_" << top->class_id
-                          << " @ " << std::fixed << std::setprecision(2) << top->distance_m << " m"
-                          << " (Total: " << res.count() << ")"
-                          << " (" << res.elapsed_ms << " ms)"
-                          << std::endl;
+            // 2. 'species' 객체 채우기 (클래스 ID -> 이름 변환)
+            json species_obj;
+            for (const auto& pair : res.species_count) {
+                int class_id = pair.first;
+                int count = pair.second;
+                
+                std::string class_name;
+                // Config의 class_names 맵에서 ID로 이름 찾기
+                if (cfg_.class_names.count(class_id)) {
+                    class_name = cfg_.class_names.at(class_id);
+                } else {
+                    class_name = "cls_" + std::to_string(class_id); // 이름이 없으면 "cls_ID"
+                }
+                species_obj[class_name] = count;
             }
-        }
-        // --- [수정 끝] ---
+            j["species"] = species_obj;
 
-	if (cfg_.show_window) {
-            cv::imshow("Camera Feed", frame); // 결과가 그려진 프레임 표시
+            // 3. JSON 문자열을 콘솔에 출력
+            // INFO:Raw Received: {"detection_time":...} 형식
+            std::cout << "INFO:Raw Received: " << j.dump() << std::endl;
+        }
+
+        // --- [수정됨] 화면에 그리기 (모든 감지 객체) ---
+        if (cfg_.show_window) {
+            for (const auto& obj : res.detections) {
+                cv::rectangle(frame, obj.box, cv::Scalar(0, 255, 0), 2); // 초록색 bbox
+                
+                // 클래스 ID와 신뢰도 표시
+                std::string label;
+                if (cfg_.class_names.count(obj.class_id)) {
+                    label = cfg_.class_names.at(obj.class_id);
+                } else {
+                    label = "cls_" + std::to_string(obj.class_id);
+                }
+                label += ": " + std::to_string(obj.score).substr(0, 4);
+
+                cv::Point text_org(obj.box.x, std::max(0, obj.box.y - 8));
+                cv::putText(frame, label, text_org,
+                            cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 255, 255), 2);
+            }
+            cv::imshow("Camera Feed", frame);
             if (cv::waitKey(1) == 'q') { stop(); break; }
         }
     }
