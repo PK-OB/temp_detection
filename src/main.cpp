@@ -1,78 +1,110 @@
 #include "detect/detector.hpp"
-#include <iostream>
-#include <map> // [추가]
+#include <opencv2/opencv.hpp>
+#include "json.hpp"
+#include <chrono>
+#include <iomanip>
+#include <sstream>
+#include <map>
 
-// GStreamer 파이프라인 (기존과 동일)
-const std::string GST_PIPELINE = 
-    "nvarguscamerasrc sensor-id=0 ! "
-    "video/x-raw(memory:NVMM),width=1920,height=1080,framerate=30/1,format=NV12 ! "
-    "nvvidconv ! "
-    "video/x-raw,width=960,height=540,format=BGRx ! "
-    "videoconvert ! video/x-raw,format=BGR ! "
-    "appsink drop=true max-buffers=1 sync=false";
+using namespace std;
+using namespace cv;
+using json = nlohmann::json;
 
-int main() {
-    // 1. Detector 설정 초기화
-    detect::Detector::Config cfg;
-    
-    // 1-1. 카메라 설정
-    cfg.cam.gst_pipeline = GST_PIPELINE;
-    
-    // 1-2. 모델 및 추론 설정
-    // [!!!] 이 경로는 실제 환경에 맞게 수정해야 합니다.
-    cfg.model_path = "/home/nano/cpp_repellent/src/detect/yolo11n.onnx"; 
-    cfg.conf_threshold = 0.25f; 
-    cfg.nms_threshold = 0.45f;
-    cfg.show_window = true;
-    
-    // 1-3. [!!! 중요 !!!] 클래스 ID와 이름 매핑
-    // 사용 중인 yolo11n.onnx 모델의 클래스 ID에 맞게 수정해야 합니다.
-    // (예시: COCO 데이터셋 기준)
-    cfg.class_names = {
-        {0, "bulbul"},
-        {1, "crow"},
-        {2, "sparrow"},
-        {3, "jay"},
-        {4, "magpie"},
-        {5, "pigeon"},
-        {6, "sandpiper"},
-        {7, "gull"},
-        {8, "coot"},
-        {9, "aythya_americana"},
-        {10, "spot_billed_duck"},
-        {11, "cormorant"},
-        {12, "eastern_great_egret"},
-        {13, "grey_heron"},
-        {14, "common_sandpiper"},
-        {15, "water_deer"},
-        {16, "racoon"},
-        {17, "roe_deer"},
-        {18, "squirell"},
-        {19, "wild_boar"},
-        {20, "aslatic_black_bear"},
-        {21, "grey_heron_plus"},
-        {22, "weasel"},
-        {23, "siberian_chipmunk"},
-        {24, "hare"}
-    };
-    // (Python 코드의 model.names[cls]와 동일한 역할)
+// 🕒 Hozirgi vaqtni string ko‘rinishida olish
+static std::string get_current_timestamp() {
+    auto now = std::chrono::system_clock::now();
+    auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    std::stringstream ss;
+    ss << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S");
+    return ss.str();
+}
 
+int main(int argc, char **argv)
+{
+    std::string projectBasePath = "/home/nano/wcd_test/WCD_Detection";
+    bool runOnGPU = true;
 
-    // 2. Detector 생성 및 초기화
-    detect::Detector detector(cfg);
-    if (!detector.init()) {
-        std::cerr << "Detector 초기화에 실패했습니다." << std::endl;
+    // 🔹 Modelni yuklash
+    Inference inf(projectBasePath + "/source/models/yolov8s.onnx", 
+                  cv::Size(640, 480),
+                  projectBasePath + "/source/classes/classes.txt", 
+                  runOnGPU);
+
+    // 🎥 GStreamer pipeline (Jetson uchun)
+    std::string gst_pipeline =
+        "nvarguscamerasrc ! "
+        "video/x-raw(memory:NVMM), width=1280, height=720, framerate=30/1 ! "
+        "nvvidconv flip-method=0 ! "
+        "video/x-raw, format=BGRx ! "
+        "videoconvert ! "
+        "video/x-raw, format=BGR ! appsink";
+
+    cv::VideoCapture cap(gst_pipeline, cv::CAP_GSTREAMER);
+    if (!cap.isOpened())
+    {
+        std::cerr << "❌ Kamera ochilmadi. GStreamer pipeline ni tekshiring." << std::endl;
         return -1;
     }
 
-    // 3. 메인 루프 실행
-    std::cout << "Detector 루프를 시작합니다. (종료: 'q' 키)" << std::endl;
-    try {
-        detector.run_loop();
-    } catch (const std::exception& e) {
-        std::cerr << "오류 발생: " << e.what() << std::endl;
+    std::cout << "✅ Kamera ishga tushdi. Object detection boshlanmoqda..." << std::endl;
+
+    cv::Mat frame;
+    while (true)
+    {
+        cap >> frame;
+        if (frame.empty())
+            break;
+
+        // 🔹 YOLOv8 inference
+        std::vector<Detection> output = inf.runInference(frame);
+
+        // 🔹 1-loyihadagi kabi JSON natija tuzish
+        json j;
+        j["detection_time"] = get_current_timestamp();
+        j["detection_type"] = "Camera";
+        j["latitude"] = "37.500000";
+        j["longitude"] = "126.900000";
+        j["re_detection_minutes"] = 0;
+        j["repellent_device_serial_id"] = "1";
+        j["repellent_sound_id"] = "1";
+
+        // 🔹 Class bo‘yicha sanash
+        std::map<std::string, int> species_count;
+        for (const auto &det : output)
+        {
+            species_count[det.className]++;
+        }
+
+        // 🔹 Species JSON obyektini yaratish
+        json species_obj;
+        for (const auto &pair : species_count)
+        {
+            species_obj[pair.first] = pair.second;
+        }
+        j["species"] = species_obj;
+
+        // 🔹 Konsolga JSON chiqarish
+        if (!output.empty())
+            std::cout << "INFO:Raw Received: " << j.dump() << std::endl;
+
+        // 🔹 Natijalarni chizish
+        for (auto &det : output)
+        {
+            cv::rectangle(frame, det.box, det.color, 2);
+            std::string label = det.className + " " + std::to_string(det.confidence).substr(0, 4);
+            cv::putText(frame, label, cv::Point(det.box.x, det.box.y - 10),
+                        cv::FONT_HERSHEY_SIMPLEX, 0.6, det.color, 2);
+        }
+
+        // 🔹 Natijani ko‘rsatish
+        cv::imshow("YOLOv8 Camera Detection", frame);
+
+        // ESC tugmasi bosilsa chiqish
+        if (cv::waitKey(1) == 27)
+            break;
     }
 
-    std::cout << "프로그램을 종료합니다." << std::endl;
+    cap.release();
+    cv::destroyAllWindows();
     return 0;
 }

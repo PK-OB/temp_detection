@@ -1,5 +1,3 @@
-/home/nano/cpp_repellent/build/CMakeFiles/rebuild_cache.dir
-/home/nano/cpp_repellent/build/CMakeFiles/edit_cache.dir
-/home/nano/cpp_repellent/build/CMakeFiles/app.dir
-/home/nano/cpp_repellent/build/CMakeFiles/drivers.dir
-/home/nano/cpp_repellent/build/CMakeFiles/detect.dir
+/home/nano/wcd_test/WCD_Detection/build/CMakeFiles/detect_cam.dir
+/home/nano/wcd_test/WCD_Detection/build/CMakeFiles/edit_cache.dir
+/home/nano/wcd_test/WCD_Detection/build/CMakeFiles/rebuild_cache.dir

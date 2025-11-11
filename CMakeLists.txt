@@ -1,29 +1,51 @@
 cmake_minimum_required(VERSION 3.10)
-project(repellent)
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CSS_STANDARD_REQUIRED ON)
-set(CMAKE_BUILD_TYPE Release)
+project(WCD_Detection)
 
-# opencv lib
+# C++17 versiyasidan foydalanish
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# OpenCV kutubxonasini topish
 find_package(OpenCV REQUIRED)
 
-include_directories(${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
+# GStreamer (Jetson qurilmasida OpenCV ichida allaqachon mavjud, ammo aniq qo‘shib qo‘yamiz)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GSTREAMER REQUIRED gstreamer-1.0)
 
-#  utils lib
-add_library(drivers
-    src/drivers/camera.cpp
+# include kataloglarini ro‘yxatga olish
+include_directories(
+    ${OpenCV_INCLUDE_DIRS}
+    ${GSTREAMER_INCLUDE_DIRS}
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/detect
+    ${CMAKE_SOURCE_DIR}/src/utils
 )
 
-target_link_libraries(drivers ${OpenCV_LIBS})
+# Manba fayllarni avtomatik yig‘ish
+file(GLOB_RECURSE SRC_FILES
+    detection.cpp
+    src/*.cpp
+    src/detect/*.cpp
+)
 
-add_library(detect
+# Bajariladigan fayl (ijro fayl) yaratish
+add_executable(detect_cam 
+    src/main.cpp
     src/detect/detector.cpp
+    src/drivers/camera.cpp
+    ${WCD_ADDITIONAL_SRC}
 )
-target_link_libraries(detect drivers ${OpenCV_LIBS})
 
-# execute files
-add_executable(app src/main.cpp)
-target_link_libraries(app detect)
+# Kutubxonalarni bog‘lash
+target_link_libraries(detect_cam
+    ${OpenCV_LIBS}
+    ${GSTREAMER_LIBRARIES}
+    pthread
+    gpiod
+)
 
-add_executable(test_image_app src/test_image.cpp)
-target_link_libraries(test_image_app ${OpenCV_LIBS})
+# Xabar chiqarish (diagnostika uchun)
+message(STATUS "OpenCV include yo‘llari: ${OpenCV_INCLUDE_DIRS}")
+message(STATUS "GStreamer include yo‘llari: ${GSTREAMER_INCLUDE_DIRS}")
+message(STATUS "Manba fayllar: ${SRC_FILES}")
+message(STATUS "WCD modullari: ${WCD_ADDITIONAL_SRC}")

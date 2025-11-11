@@ -1,2 +1,0 @@
-/usr/bin/ar qc libdetect.a  CMakeFiles/detect.dir/src/detect/detector.cpp.o
-/usr/bin/ranlib libdetect.a
